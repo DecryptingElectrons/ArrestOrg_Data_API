@@ -1,7 +1,8 @@
 import bs4, cloudscraper, random
 
 class arrestorg():
-    def __init__(self):
+    def __init__(self, debug=False):
+        self.debug = debug
         self.state = ""
         self.arrestsession = cloudscraper.create_scraper(
             browser={
@@ -12,7 +13,8 @@ class arrestorg():
         )
         headers = self.GetHeaders()
         self.page = self.arrestsession.get("https://arrests.org/", headers=headers)
-        print(f"[DEBUG] __init__ request to https://arrests.org/ - Status: {self.page.status_code}")
+        if self.debug:
+            print(f"[DEBUG] __init__ request to https://arrests.org/ - Status: {self.page.status_code}")
 
     def RandomAgent(self):
         agents_list = []
@@ -45,9 +47,10 @@ class arrestorg():
     def GetArrest(self, profilelink):
         headers = self.GetHeaders(referer=self.state)
         arrestpage = self.arrestsession.get(profilelink, headers=headers)
-        print(f"[DEBUG] GetArrest request to {profilelink} - Status: {arrestpage.status_code}")
+        if self.debug:
+            print(f"[DEBUG] GetArrest request to {profilelink} - Status: {arrestpage.status_code}")
         #get the page in sessions
-        arrestsoup = bs4.BeautifulSoup(arrestpage.content, "lxml")
+        arrestsoup = bs4.BeautifulSoup(arrestpage.text, "lxml")
         info = arrestsoup.find("div", { "class" : "info" })
         firstsec = info.find("div", {"class" : "section-content"})
         secondsec = info.find("div", {"class" : "section-content personal-information"})
@@ -55,6 +58,38 @@ class arrestorg():
         arrestinfo = {}
         arrestinfo["arrest_url"] = profilelink
         arrestinfo["charges"] = []
+        
+        # Extract mugshot images
+        # Try multiple possible locations for the image
+        mugshot_full = None
+        mugshot_thumbnail = None
+        
+        # Method 1: Look for image in the picture div
+        picture_div = arrestsoup.find("div", {"class": "picture"})
+        if picture_div:
+            img_tag = picture_div.find("img")
+            if img_tag and img_tag.get("src"):
+                mugshot_full = img_tag.get("src")
+                mugshot_thumbnail = img_tag.get("src")
+        
+        # Method 2: Look for any img with mugshots in the URL
+        if not mugshot_full:
+            for img in arrestsoup.find_all("img"):
+                src = img.get("src", "")
+                if "mugshots" in src or "arrests.org" in src:
+                    mugshot_full = src
+                    # Try to find thumbnail version
+                    mugshot_thumbnail = src.replace("/mugshots/", "/thumbnails/")
+                    break
+        
+        arrestinfo["mugshot_full"] = mugshot_full
+        arrestinfo["mugshot_thumbnail"] = mugshot_thumbnail
+        
+        if self.debug:
+            print(f"[DEBUG] Found picture_div: {picture_div is not None}")
+            print(f"[DEBUG] Mugshot full: {mugshot_full}")
+            print(f"[DEBUG] Mugshot thumbnail: {mugshot_thumbnail}")
+        
         charges = []
         descriptions = []
 
@@ -88,25 +123,29 @@ class arrestorg():
     
     def GetListOfArrests(self):
         #TODO:make this get arrest info from the results page
-        print(f"[DEBUG] Response encoding: {self.page.encoding}")
-        print(f"[DEBUG] Response headers: {self.page.headers.get('Content-Encoding', 'none')}")
+        if self.debug:
+            print(f"[DEBUG] Response encoding: {self.page.encoding}")
+            print(f"[DEBUG] Response headers: {self.page.headers.get('Content-Encoding', 'none')}")
         
         # Use .text instead of .content to get decoded text
         pagesoup = bs4.BeautifulSoup(self.page.text, "lxml")
-        print(f"[DEBUG] Page text length: {len(self.page.text)} chars")
         
-        # Save HTML for debugging
-        with open("debug_response.html", "w", encoding="utf-8") as f:
-            f.write(self.page.text)
-        print(f"[DEBUG] Saved response to debug_response.html")
+        if self.debug:
+            print(f"[DEBUG] Page text length: {len(self.page.text)} chars")
+            # Save HTML for debugging
+            with open("debug_response.html", "w", encoding="utf-8") as f:
+                f.write(self.page.text)
+            print(f"[DEBUG] Saved response to debug_response.html")
         
         searchresultsoup = bs4.BeautifulSoup(str(pagesoup.find("div", { "class" : "search-results" })), "lxml")
         failedsearchtest = pagesoup.find("h2", { "class" : "search-failed" })
         faileddatatest = pagesoup.text.strip()
-        print(f"[DEBUG] Failed search test: {failedsearchtest}")
-        print(f"[DEBUG] Parsed text length: {len(faileddatatest)}")
-        print(f"[DEBUG] First 200 chars of page: {faileddatatest[:200]}")
-        print(f"[DEBUG] Page title: {pagesoup.find('title')}")
+        
+        if self.debug:
+            print(f"[DEBUG] Failed search test: {failedsearchtest}")
+            print(f"[DEBUG] Parsed text length: {len(faileddatatest)}")
+            print(f"[DEBUG] First 200 chars of page: {faileddatatest[:200]}")
+            print(f"[DEBUG] Page title: {pagesoup.find('title')}")
         if(failedsearchtest is not None or faileddatatest == 'database error' or faileddatatest == ""):
             if(failedsearchtest is not None):
                 raise Exception("No results")
@@ -154,9 +193,10 @@ class arrestorg():
         search_url = self.state+"search.php"
         headers = self.GetHeaders(referer=self.state)
         self.page = self.arrestsession.get(search_url, headers=headers, params=params)
-        print(f"[DEBUG] SearchState request to {search_url} - Status: {self.page.status_code}")
-        print(f"[DEBUG] SearchState params: {params}")
-        print(f"[DEBUG] SearchState final URL: {self.page.url}")
+        if self.debug:
+            print(f"[DEBUG] SearchState request to {search_url} - Status: {self.page.status_code}")
+            print(f"[DEBUG] SearchState params: {params}")
+            print(f"[DEBUG] SearchState final URL: {self.page.url}")
         return self.GetListOfArrests()
 
     def statesf(self):
@@ -171,7 +211,8 @@ class arrestorg():
                 link = 'https://'+ state.replace(" ", "") +'.arrests.org/'
                 headers = self.GetHeaders(referer='https://arrests.org/')
                 self.page = self.arrestsession.get(link, headers=headers)
-                print(f"[DEBUG] SetState request to {link} - Status: {self.page.status_code}")
+                if self.debug:
+                    print(f"[DEBUG] SetState request to {link} - Status: {self.page.status_code}")
                 self.state = link
             except:
                 raise ConnectionError(state + ' isnt compatible, check https://arrests.org for compatible states')
