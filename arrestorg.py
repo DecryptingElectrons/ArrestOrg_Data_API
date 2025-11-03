@@ -1,10 +1,18 @@
-import bs4, requests, random
+import bs4, cloudscraper, random
 
 class arrestorg():
     def __init__(self):
         self.state = ""
-        self.arrestsession = requests.session()
-        self.page = self.arrestsession.get("https://arrests.org/", headers = {'User-Agent': self.RandomAgent()})
+        self.arrestsession = cloudscraper.create_scraper(
+            browser={
+                'browser': 'firefox',
+                'platform': 'windows',
+                'mobile': False
+            }
+        )
+        headers = self.GetHeaders()
+        self.page = self.arrestsession.get("https://arrests.org/", headers=headers)
+        print(f"[DEBUG] __init__ request to https://arrests.org/ - Status: {self.page.status_code}")
 
     def RandomAgent(self):
         agents_list = []
@@ -13,10 +21,31 @@ class arrestorg():
                 l = l.strip()
                 if l:
                     agents_list.append(l)
-        return agents_list[random.randint(0, len(agents_list))]
+        return random.choice(agents_list)
+    
+    def GetHeaders(self, referer=None):
+        """Generate browser-like headers to avoid being blocked"""
+        headers = {
+            'User-Agent': self.RandomAgent(),
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.5',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+            'Sec-Fetch-Dest': 'document',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'none',
+            'Cache-Control': 'max-age=0',
+        }
+        if referer:
+            headers['Referer'] = referer
+            headers['Sec-Fetch-Site'] = 'same-origin'
+        return headers
 
     def GetArrest(self, profilelink):
-        arrestpage = self.arrestsession.get(profilelink, headers = {'User-Agent': self.RandomAgent()})
+        headers = self.GetHeaders(referer=self.state)
+        arrestpage = self.arrestsession.get(profilelink, headers=headers)
+        print(f"[DEBUG] GetArrest request to {profilelink} - Status: {arrestpage.status_code}")
         #get the page in sessions
         arrestsoup = bs4.BeautifulSoup(arrestpage.content, "lxml")
         info = arrestsoup.find("div", { "class" : "info" })
@@ -59,10 +88,25 @@ class arrestorg():
     
     def GetListOfArrests(self):
         #TODO:make this get arrest info from the results page
-        pagesoup = bs4.BeautifulSoup(self.page.content, "lxml")
+        print(f"[DEBUG] Response encoding: {self.page.encoding}")
+        print(f"[DEBUG] Response headers: {self.page.headers.get('Content-Encoding', 'none')}")
+        
+        # Use .text instead of .content to get decoded text
+        pagesoup = bs4.BeautifulSoup(self.page.text, "lxml")
+        print(f"[DEBUG] Page text length: {len(self.page.text)} chars")
+        
+        # Save HTML for debugging
+        with open("debug_response.html", "w", encoding="utf-8") as f:
+            f.write(self.page.text)
+        print(f"[DEBUG] Saved response to debug_response.html")
+        
         searchresultsoup = bs4.BeautifulSoup(str(pagesoup.find("div", { "class" : "search-results" })), "lxml")
         failedsearchtest = pagesoup.find("h2", { "class" : "search-failed" })
-        faileddatatest = pagesoup.text
+        faileddatatest = pagesoup.text.strip()
+        print(f"[DEBUG] Failed search test: {failedsearchtest}")
+        print(f"[DEBUG] Parsed text length: {len(faileddatatest)}")
+        print(f"[DEBUG] First 200 chars of page: {faileddatatest[:200]}")
+        print(f"[DEBUG] Page title: {pagesoup.find('title')}")
         if(failedsearchtest is not None or faileddatatest == 'database error' or faileddatatest == ""):
             if(failedsearchtest is not None):
                 raise Exception("No results")
@@ -105,9 +149,14 @@ class arrestorg():
         if(not(isinstance(partialmatch, bool))):
             raise TypeError("partial match must be bool")
         else:
-            params["partialmatch"] = str(partialmatch)
+            params["fpartial"] = str(partialmatch)
 
-        self.page = self.arrestsession.get(self.state+"search.php/", headers = ua, params = params)
+        search_url = self.state+"search.php"
+        headers = self.GetHeaders(referer=self.state)
+        self.page = self.arrestsession.get(search_url, headers=headers, params=params)
+        print(f"[DEBUG] SearchState request to {search_url} - Status: {self.page.status_code}")
+        print(f"[DEBUG] SearchState params: {params}")
+        print(f"[DEBUG] SearchState final URL: {self.page.url}")
         return self.GetListOfArrests()
 
     def statesf(self):
@@ -120,8 +169,9 @@ class arrestorg():
         if(state.lower() in self.statesf() or state.lower() in self.statess()):
             try:
                 link = 'https://'+ state.replace(" ", "") +'.arrests.org/'
-                headers = {'User-Agent': self.RandomAgent()}
+                headers = self.GetHeaders(referer='https://arrests.org/')
                 self.page = self.arrestsession.get(link, headers=headers)
+                print(f"[DEBUG] SetState request to {link} - Status: {self.page.status_code}")
                 self.state = link
             except:
                 raise ConnectionError(state + ' isnt compatible, check https://arrests.org for compatible states')
